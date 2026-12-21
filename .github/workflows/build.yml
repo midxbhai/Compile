@@ -94,16 +94,21 @@ jobs:
         working-directory: MiD-src
         shell: pwsh
         run: |
+          # The NSIS script writes to MiD-src/dist/MiD-Setup.exe.
+          # Create that output directory before invoking makensis.
+          $installerDist = Join-Path $env:GITHUB_WORKSPACE "MiD-src/dist"
+          New-Item -ItemType Directory -Force $installerDist | Out-Null
+
           makensis installer/mid.nsi
-          $builtExe = Get-ChildItem -Path $env:GITHUB_WORKSPACE -Filter "MiD-Setup.exe" -File -Recurse |
-            Where-Object { $_.FullName -notlike "$env:GITHUB_WORKSPACE\dist\*" } |
-            Select-Object -First 1
-          if (-not $builtExe) {
-            throw "NSIS did not produce MiD-Setup.exe"
+
+          $builtExe = Join-Path $installerDist "MiD-Setup.exe"
+          if (-not (Test-Path $builtExe -PathType Leaf)) {
+            throw "NSIS completed without creating $builtExe"
           }
+
           $dist = Join-Path $env:GITHUB_WORKSPACE "dist"
           New-Item -ItemType Directory -Force $dist | Out-Null
-          Copy-Item $builtExe.FullName (Join-Path $dist "MiD-Setup.exe") -Force
+          Copy-Item $builtExe (Join-Path $dist "MiD-Setup.exe") -Force
           Get-Item (Join-Path $dist "MiD-Setup.exe") | Format-List FullName,Length
 
       - name: Upload Windows executable
