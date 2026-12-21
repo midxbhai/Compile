@@ -159,6 +159,50 @@ jobs:
           Copy-Item $builtExe (Join-Path $dist "MiD-Setup.exe") -Force
           Get-Item (Join-Path $dist "MiD-Setup.exe") | Format-List FullName,Length
 
+      - name: Package readable source code
+        shell: pwsh
+        run: |
+          $sourceRoot = Join-Path $env:GITHUB_WORKSPACE "MiD-src"
+          $sourceStage = Join-Path $env:GITHUB_WORKSPACE "MiD-source-package"
+          $dist = Join-Path $env:GITHUB_WORKSPACE "dist"
+          New-Item -ItemType Directory -Force $sourceStage, $dist | Out-Null
+
+          $excludedDirs = @(
+            (Join-Path $sourceRoot "target"),
+            (Join-Path $sourceRoot "dist"),
+            (Join-Path $sourceRoot ".git")
+          )
+          robocopy $sourceRoot $sourceStage /E /XD $excludedDirs
+          if ($LASTEXITCODE -ge 8) {
+            throw "Source staging failed with robocopy exit code $LASTEXITCODE"
+          }
+
+          @"
+          MiD source code
+          ===============
+
+          This source tree was restored from the verified build inputs and includes
+          the Horizon, account, version and launcher changes used by this build.
+
+          Build source commit: e2bf566444377f2cfd4633dea1d3ad83d0ec7fb2
+
+          Core tests: cargo test -p mid-core --release
+          App build:  cargo build --release -p mid
+          Installer:  makensis installer/mid.nsi
+          "@ | Set-Content -Path (Join-Path $sourceStage "BUILD-NOTES.txt") -Encoding utf8
+
+          $sourceZip = Join-Path $dist "MiD-source.zip"
+          Compress-Archive -Path (Join-Path $sourceStage "*") -DestinationPath $sourceZip -CompressionLevel Optimal -Force
+          Get-Item $sourceZip | Format-List FullName,Length
+
+      - name: Upload source archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiD-Source
+          path: dist/MiD-source.zip
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload Windows executable
         uses: actions/upload-artifact@v4
         with:
