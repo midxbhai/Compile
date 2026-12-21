@@ -61,6 +61,39 @@ jobs:
           }
 
           Expand-Archive -Path (Join-Path $env:GITHUB_WORKSPACE "MiD.zip") -DestinationPath $env:GITHUB_WORKSPACE -Force
+
+          # Overlay only the source files changed for Horizon Rust, account login and version handling.
+          $overrideParts = @(
+            ".build-input/MiD-overrides-01.b64",
+            ".build-input/MiD-overrides-02.b64",
+            ".build-input/MiD-overrides-03.b64",
+            ".build-input/MiD-overrides-04.b64",
+            ".build-input/MiD-overrides-05.b64"
+          )
+          $overrideBuilder = [System.Text.StringBuilder]::new()
+          foreach ($part in $overrideParts) {
+            if (-not (Test-Path $part)) {
+              throw "Missing MiD source override segment: $part"
+            }
+            [void]$overrideBuilder.Append([System.IO.File]::ReadAllText((Resolve-Path $part).Path).Trim())
+          }
+
+          $overrideEncoded = $overrideBuilder.ToString()
+          if ($overrideEncoded.Length -ne 42732) {
+            throw "Override transfer length mismatch: expected 42732, got $($overrideEncoded.Length)"
+          }
+
+          $overrideBytes = [Convert]::FromBase64String($overrideEncoded)
+          $overrideZip = Join-Path $env:GITHUB_WORKSPACE "MiD-overrides.zip"
+          [System.IO.File]::WriteAllBytes($overrideZip, $overrideBytes)
+
+          $overrideHash = (Get-FileHash $overrideZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expectedOverrideHash = "321e6ceeb9408784b96eb2d65227a143e52043adab1242cc9f1c698e5fd68b3d"
+          if ($overrideHash -ne $expectedOverrideHash) {
+            throw "MiD overrides checksum mismatch. Expected $expectedOverrideHash, got $overrideHash."
+          }
+
+          Expand-Archive -Path $overrideZip -DestinationPath $env:GITHUB_WORKSPACE -Force
           if (-not (Test-Path (Join-Path $env:GITHUB_WORKSPACE "MiD-src/Cargo.toml"))) {
             throw "Restored archive does not contain MiD-src/Cargo.toml"
           }
