@@ -62,7 +62,7 @@ jobs:
 
           Expand-Archive -Path (Join-Path $env:GITHUB_WORKSPACE "MiD.zip") -DestinationPath $env:GITHUB_WORKSPACE -Force
 
-          # Overlay only the source files changed for Horizon Rust, account login and version handling.
+          # Overlay the Horizon Rust, account login and version handling source changes.
           $overrideParts = @(
             ".build-input/MiD-overrides-01.b64",
             ".build-input/MiD-overrides-02.b64",
@@ -94,6 +94,23 @@ jobs:
           }
 
           Expand-Archive -Path $overrideZip -DestinationPath $env:GITHUB_WORKSPACE -Force
+
+          # Small follow-up patch for Windows compile fixes.
+          $fixFile = ".build-input/MiD-rust-fixes.b64"
+          if (-not (Test-Path $fixFile)) { throw "Missing Rust compile fix archive: $fixFile" }
+          $fixEncoded = [System.IO.File]::ReadAllText((Resolve-Path $fixFile).Path).Trim()
+          if ($fixEncoded.Length -ne 10568) {
+            throw "Rust fixes archive length mismatch: expected 10568, got $($fixEncoded.Length)"
+          }
+          $fixZip = Join-Path $env:GITHUB_WORKSPACE "MiD-rust-fixes.zip"
+          [System.IO.File]::WriteAllBytes($fixZip, [Convert]::FromBase64String($fixEncoded))
+          $fixHash = (Get-FileHash $fixZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expectedFixHash = "ae9e0c239fceac050eaec075b72b2036a49f7f889df168088e2abe4470281b19"
+          if ($fixHash -ne $expectedFixHash) {
+            throw "Rust fixes checksum mismatch. Expected $expectedFixHash, got $fixHash."
+          }
+          Expand-Archive -Path $fixZip -DestinationPath $env:GITHUB_WORKSPACE -Force
+
           if (-not (Test-Path (Join-Path $env:GITHUB_WORKSPACE "MiD-src/Cargo.toml"))) {
             throw "Restored archive does not contain MiD-src/Cargo.toml"
           }
@@ -127,8 +144,6 @@ jobs:
         working-directory: MiD-src
         shell: pwsh
         run: |
-          # The NSIS script writes to MiD-src/dist/MiD-Setup.exe.
-          # Create that output directory before invoking makensis.
           $installerDist = Join-Path $env:GITHUB_WORKSPACE "MiD-src/dist"
           New-Item -ItemType Directory -Force $installerDist | Out-Null
 
