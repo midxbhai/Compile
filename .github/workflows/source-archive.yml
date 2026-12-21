@@ -1,0 +1,130 @@
+name: Package readable MiD source
+
+on:
+  push:
+    branches: [source-archive]
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout verified build inputs
+        uses: actions/checkout@v4
+
+      - name: Restore and verify the exact MiD source
+        shell: pwsh
+        run: |
+          $parts = @(
+            ".build-input/part-01.b64",
+            ".build-input/part-02.b64",
+            ".build-input/part-03.b64",
+            ".build-input/fix-04a.b64",
+            ".build-input/fix-04b.b64",
+            ".build-input/fix-04c.b64",
+            ".build-input/part-05.b64",
+            ".build-input/part-06.b64",
+            ".build-input/fix-07a.b64",
+            ".build-input/fix-07b.b64",
+            ".build-input/fix-07c.b64",
+            ".build-input/fix-08a.b64",
+            ".build-input/final-08b1.b64",
+            ".build-input/final-08b2.b64",
+            ".build-input/final-08b3.b64",
+            ".build-input/final-08b4.b64",
+            ".build-input/final-08b5-fixed.b64"
+          )
+
+          $builder = [System.Text.StringBuilder]::new()
+          foreach ($part in $parts) {
+            if (-not (Test-Path $part)) { throw "Missing source segment: $part" }
+            [void]$builder.Append([System.IO.File]::ReadAllText((Resolve-Path $part).Path).Trim())
+          }
+
+          $encoded = $builder.ToString()
+          if ($encoded.Length -ne 121196) { throw "Original source length mismatch: $($encoded.Length)" }
+
+          $sourceZip = Join-Path $env:GITHUB_WORKSPACE "MiD-original.zip"
+          [System.IO.File]::WriteAllBytes($sourceZip, [Convert]::FromBase64String($encoded))
+          $hash = (Get-FileHash $sourceZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = "51c4c7ed0abe0681aae40a868e08da20f354ab5e8403b74cebb7984a2eb47457"
+          if ($hash -ne $expected) { throw "Original source checksum mismatch: $hash" }
+          Expand-Archive -Path $sourceZip -DestinationPath $env:GITHUB_WORKSPACE -Force
+
+          $overrideParts = @(
+            ".build-input/MiD-overrides-01.b64",
+            ".build-input/MiD-overrides-02.b64",
+            ".build-input/MiD-overrides-03.b64",
+            ".build-input/MiD-overrides-04.b64",
+            ".build-input/MiD-overrides-05.b64"
+          )
+          $overrideBuilder = [System.Text.StringBuilder]::new()
+          foreach ($part in $overrideParts) {
+            if (-not (Test-Path $part)) { throw "Missing source override segment: $part" }
+            [void]$overrideBuilder.Append([System.IO.File]::ReadAllText((Resolve-Path $part).Path).Trim())
+          }
+
+          $overrideEncoded = $overrideBuilder.ToString()
+          if ($overrideEncoded.Length -ne 42732) { throw "Override length mismatch: $($overrideEncoded.Length)" }
+          $overrideZip = Join-Path $env:GITHUB_WORKSPACE "MiD-overrides.zip"
+          [System.IO.File]::WriteAllBytes($overrideZip, [Convert]::FromBase64String($overrideEncoded))
+          $overrideHash = (Get-FileHash $overrideZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expectedOverrideHash = "321e6ceeb9408784b96eb2d65227a143e52043adab1242cc9f1c698e5fd68b3d"
+          if ($overrideHash -ne $expectedOverrideHash) { throw "Override checksum mismatch: $overrideHash" }
+          Expand-Archive -Path $overrideZip -DestinationPath $env:GITHUB_WORKSPACE -Force
+
+          $fixFile = ".build-input/MiD-rust-fixes.b64"
+          if (-not (Test-Path $fixFile)) { throw "Missing Rust source fixes" }
+          $fixEncoded = [System.IO.File]::ReadAllText((Resolve-Path $fixFile).Path).Trim()
+          if ($fixEncoded.Length -ne 10568) { throw "Rust fix archive length mismatch: $($fixEncoded.Length)" }
+          $fixZip = Join-Path $env:GITHUB_WORKSPACE "MiD-rust-fixes.zip"
+          [System.IO.File]::WriteAllBytes($fixZip, [Convert]::FromBase64String($fixEncoded))
+          $fixHash = (Get-FileHash $fixZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expectedFixHash = "ae9e0c239fceac050eaec075b72b2036a49f7f889df168088e2abe4470281b19"
+          if ($fixHash -ne $expectedFixHash) { throw "Rust fix checksum mismatch: $fixHash" }
+          Expand-Archive -Path $fixZip -DestinationPath $env:GITHUB_WORKSPACE -Force
+
+          if (-not (Test-Path (Join-Path $env:GITHUB_WORKSPACE "MiD-src/Cargo.toml"))) {
+            throw "Restored source is missing MiD-src/Cargo.toml"
+          }
+
+      - name: Create readable source archive
+        shell: pwsh
+        run: |
+          $sourceRoot = Join-Path $env:GITHUB_WORKSPACE "MiD-src"
+          $sourceZip = Join-Path $env:GITHUB_WORKSPACE "MiD-source.zip"
+          if (-not (Test-Path (Join-Path $sourceRoot "Cargo.toml"))) { throw "MiD source tree not found" }
+
+          @"
+          MiD source code
+          ===============
+
+          This is the readable source tree restored from the checksum-verified
+          build inputs used by MiD-Setup.exe.
+
+          Exact source revision: e2bf566444377f2cfd4633dea1d3ad83d0ec7fb2
+
+          Core tests: cargo test -p mid-core --release
+          App build:  cargo build --release -p mid
+          Installer:  makensis installer/mid.nsi
+          "@ | Set-Content -Path (Join-Path $sourceRoot "SOURCE-BUILD-NOTES.txt") -Encoding utf8
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory(
+            $sourceRoot,
+            $sourceZip,
+            [System.IO.Compression.CompressionLevel]::Optimal,
+            $false
+          )
+          Get-Item $sourceZip | Format-List FullName,Length
+          Get-FileHash $sourceZip -Algorithm SHA256
+
+      - name: Upload source archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiD-Source
+          path: MiD-source.zip
+          if-no-files-found: error
+          retention-days: 14
